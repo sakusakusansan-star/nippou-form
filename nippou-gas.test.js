@@ -87,6 +87,7 @@ function load() {
     }
   };
   global.Utilities.sleep = (ms) => sleeps.push(ms);
+  global.Utilities.getUuid = () => require('crypto').randomUUID();
   global.Utilities.DigestAlgorithm = { SHA_256: 'sha256' };
   global.Utilities.Charset = { UTF_8: 'utf8' };
   global.Utilities.computeDigest = (alg, s) => [...require('crypto').createHash('sha256').update(s, 'utf8').digest()].map(b => b > 127 ? b - 256 : b);
@@ -107,7 +108,7 @@ assert.strictEqual(mnpCount_([{ label: 'SMNP', count: 2 }, { label: 'YMNP', coun
 
 // ─── 読み込み（未設定のとき）───
 let r = get({});
-assert.strictEqual(r.version, '2026-11-26');
+assert.strictEqual(r.version, '2026-12-02');
 assert.strictEqual(r.roster, true);
 assert.ok(r.remind && r.yearReview && r.logError, '新しい読み書きがある');
 assert.strictEqual(r.teamPass, true);
@@ -400,6 +401,38 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
   assert.strictEqual(post({ action: 'coachSum', token: CT, name: '鈴木' }).empty, true, '記録がなければ AI を呼ばない');
   assert.strictEqual(gemini.length - g0, 1);
   assert.strictEqual(get({}).coach, true);
+
+  // ─── ホテル：みんなの状況で入れる（合言葉）・泊まる本人だけ自分の分を読める ───
+  {
+    const HT = teamToken_(webhook_('TEAM_PASS'));
+    const d = n => Utilities.formatDate(new Date(Date.now() + n * 86400000), 'Asia/Tokyo', 'yyyy-MM-dd');
+    assert.strictEqual(post({ action: 'hotelSave', token: 'nise', op: 'add', item: {} }).expired, true);
+    assert.strictEqual(post({ action: 'hotelSave', token: HT, op: 'add', item: { date: d(3), nights: 2, name: '東横イン下関', address: '', people: ['山口'] } }).error, '住所を入れてください（稼働費の距離にも使います）');
+    assert.strictEqual(post({ action: 'hotelSave', token: HT, op: 'add', item: { date: d(3), nights: 20, name: 'x', address: 'y', people: ['山口'] } }).error, '泊数は1〜14で入れてください');
+    let hr = post({ action: 'hotelSave', token: HT, op: 'add', item: { date: d(3), nights: 2, name: '東横イン下関', address: '山口県下関市竹崎町4-5-1', people: ['山口', '鈴木'], memo: 'チェックイン15時' } });
+    assert.strictEqual(hr.ok, true);
+    assert.deepStrictEqual(hr.hotels.map(h => [h.date, h.nights, h.out, h.name, h.people.join('・')]), [[d(3), 2, d(5), '東横イン下関', '山口・鈴木']]);
+    post({ action: 'hotelSave', token: HT, op: 'add', item: { date: d(-60), nights: 1, name: '昔のホテル', address: 'a', people: ['山口'] } });
+    hr = post({ action: 'hotelSave', token: HT, op: 'add', item: { date: d(0), nights: 1, name: 'ホテル熊本', address: '熊本市中央区', people: ['福山'] } });
+    assert.deepStrictEqual(hr.hotels.map(h => h.name), ['ホテル熊本', '東横イン下関'], '古いもの（45日より前）は出さない・日付の順');
+    assert.deepStrictEqual(ss.getSheetByName('ホテル')._grid[0], ['ID', '宿泊日', '泊数', 'ホテル名', '住所', '泊まる人', 'メモ', '作った日時', '外した日']);
+    // 本人の分だけ
+    let mh = get({ action: 'myHotels', name: '鈴木' });
+    assert.deepStrictEqual(mh.hotels.map(h => [h.name, h.address, h.memo]), [['東横イン下関', '山口県下関市竹崎町4-5-1', 'チェックイン15時']]);
+    assert.ok(!('people' in mh.hotels[0]), 'ほかに誰が泊まるかは返さない');
+    assert.deepStrictEqual(get({ action: 'myHotels', name: '福山' }).hotels.map(h => h.name), ['ホテル熊本']);
+    assert.deepStrictEqual(get({ action: 'myHotels', name: '毛利' }).hotels, []);
+    // 直す・外す
+    const id = hr.hotels.find(h => h.name === '東横イン下関').id;
+    hr = post({ action: 'hotelSave', token: HT, op: 'update', id, item: { date: d(4), nights: 1, name: '東横イン下関駅前', address: '山口県下関市', people: ['山口'] } });
+    assert.deepStrictEqual(hr.hotels.find(h => h.id === id).name, '東横イン下関駅前');
+    assert.deepStrictEqual(get({ action: 'myHotels', name: '鈴木' }).hotels, [], '泊まる人から外れた');
+    hr = post({ action: 'hotelSave', token: HT, op: 'hide', id });
+    assert.ok(!hr.hotels.some(h => h.id === id));
+    assert.deepStrictEqual(get({ action: 'myHotels', name: '山口' }).hotels, []);
+    assert.strictEqual(post({ action: 'hotels', token: HT }).hotels.length, 1);
+    assert.strictEqual(get({}).hotels, true);
+  }
 
   // 長すぎるひとことは切る・内訳の読み取り
   assert.strictEqual(cleanCheer_('あ'.repeat(70)).length, 60);
