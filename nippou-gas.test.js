@@ -108,7 +108,7 @@ assert.strictEqual(mnpCount_([{ label: 'SMNP', count: 2 }, { label: 'YMNP', coun
 
 // ─── 読み込み（未設定のとき）───
 let r = get({});
-assert.strictEqual(r.version, '2026-12-02');
+assert.strictEqual(r.version, '2026-12-03');
 assert.strictEqual(r.roster, true);
 assert.ok(r.remind && r.yearReview && r.logError, '新しい読み書きがある');
 assert.strictEqual(r.teamPass, true);
@@ -432,6 +432,27 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
     assert.deepStrictEqual(get({ action: 'myHotels', name: '山口' }).hotels, []);
     assert.strictEqual(post({ action: 'hotels', token: HT }).hotels.length, 1);
     assert.strictEqual(get({}).hotels, true);
+    // 予約内容から読む（AI）：住所がメールにあればそれ、なければ地図で探す
+    assert.strictEqual(post({ action: 'hotelRead', token: 'nise', text: 'x' }).expired, true);
+    assert.strictEqual(post({ action: 'hotelRead', token: HT }).error, '予約内容を貼るか、スクリーンショットを選んでください');
+    geminiQueue.push({ text: JSON.stringify({ date: '2026-12-05', nights: 2, name: '東横INN下関海峡ゆめタワー前', address: '〒750-0025 山口県下関市竹崎町4-5-1', checkin: '15:00' }) });
+    const g0 = gemini.length;
+    let rd = post({ action: 'hotelRead', token: HT, text: '【Yahoo!トラベル】ご予約完了のお知らせ\n宿泊日：2026年12月5日（土）〜2泊\n予約番号：ABC123' });
+    assert.deepStrictEqual(rd.item, { date: '2026-12-05', nights: 2, name: '東横INN下関海峡ゆめタワー前', address: '山口県下関市竹崎町4-5-1', checkin: '15:00', addressFrom: 'text' });
+    const rq = gemini[g0].body;
+    assert.ok(rq.contents[0].parts[0].text.includes('予約番号・電話番号・料金・予約者の名前') && rq.contents[0].parts[0].text.includes('【予約内容】'), '番号や料金は返さない');
+    assert.strictEqual(rq.generationConfig.temperature, 0.1);
+    // 画像（スクリーンショット）：画像を一緒に渡す。住所なし → 地図で探す
+    global.Maps = { newGeocoder: () => ({ setLanguage() { return this; }, setRegion() { return this; }, geocode: q => ({ status: 'OK', results: [{ formatted_address: '日本、〒860-0806 熊本県熊本市中央区花畑町1-1' }] }) }) };
+    geminiQueue.push({ text: JSON.stringify({ date: '2026-12-10', nights: 1, name: 'ホテル日航熊本', address: '', checkin: '' }) });
+    rd = post({ action: 'hotelRead', token: HT, image: 'data:image/jpeg;base64,/9j/AAAA' });
+    assert.deepStrictEqual([rd.item.name, rd.item.address, rd.item.addressFrom], ['ホテル日航熊本', '熊本県熊本市中央区花畑町1-1', 'map']);
+    assert.deepStrictEqual(gemini[gemini.length - 1].body.contents[0].parts[1], { inlineData: { mimeType: 'image/jpeg', data: '/9j/AAAA' } });
+    assert.strictEqual(post({ action: 'hotelRead', token: HT, image: 'data:text/html;base64,AAAA' }).error, '画像を読めませんでした。JPEG か PNG のスクリーンショットを選んでください');
+    // 何も読めない
+    geminiQueue.push({ text: JSON.stringify({ date: '', nights: 0, name: '', address: '', checkin: '' }) });
+    assert.ok(post({ action: 'hotelRead', token: HT, text: 'こんにちは' }).error.includes('見つかりませんでした'));
+    delete global.Maps;
   }
 
   // 長すぎるひとことは切る・内訳の読み取り

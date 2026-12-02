@@ -14,7 +14,7 @@
 
 var SHEET_ID = '1ffkmHDt_sz1ZQ3ZB_fXIaJeFhuW0wSI7bqwMpC9Z33g';
 // コードの版。/exec をブラウザで開くと表示されるので、再デプロイが反映されたかの確認に使う。
-var CODE_VERSION = '2026-12-02';
+var CODE_VERSION = '2026-12-03';
 var SHEET_NAME = '日報';
 // Teams自動投稿を使わない場合は空文字のままでOK（コピペ運用ならシート保存のみで十分）
 var TEAMS_WEBHOOK_URL = '';
@@ -381,14 +381,14 @@ function reviewAi_(name, year, s) {
   return text;
 }
 // Gemini に JSON で答えてもらう（ひとことと同じモデルの順）。だめなら null
-function gemini_(prompt, schema, maxTokens) {
+function gemini_(prompt, schema, maxTokens, extraParts, temperature) {
   var key = webhook_('GEMINI_API_KEY');
   if (!key) return null;
   for (var i = 0; i < CHEER_MODELS.length; i++) {
     var model = CHEER_MODELS[i];
     var payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.8, maxOutputTokens: maxTokens || 400, responseMimeType: 'application/json', responseSchema: schema,
+      contents: [{ role: 'user', parts: [{ text: prompt }].concat(extraParts || []) }],
+      generationConfig: { temperature: temperature == null ? 0.8 : temperature, maxOutputTokens: maxTokens || 400, responseMimeType: 'application/json', responseSchema: schema,
         thinkingConfig: /gemini-2\.5/.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' } }
     };
     try {
@@ -1265,6 +1265,48 @@ function hotelSave_(p) {
   if (op === 'add') sh.appendRow(row); else sh.getRange(cur.row, 1, 1, HOTEL_HEAD.length).setValues([row]);
   return hotelList_(p);
 }
+// 予約内容（予約完了メールの文・予約画面のスクリーンショット）から、宿泊日・泊数・ホテル名・住所を読む（AI）。
+// 住所が書いていなければ、ホテル名から Google マップで探す。保存はしない（入力欄に入れて、人が確かめてから保存する）
+var HOTEL_READ_SCHEMA = { type: 'OBJECT', properties: { date: { type: 'STRING' }, nights: { type: 'INTEGER' }, name: { type: 'STRING' }, address: { type: 'STRING' }, checkin: { type: 'STRING' } },
+  required: ['date', 'nights', 'name', 'address', 'checkin'] };
+function hotelRead_(p) {
+  if (!teamOk_(p.token)) return { ok: false, expired: true, error: '合言葉を確かめられませんでした。みんなの状況に入り直してください' };
+  var text = String(p.text || '').slice(0, 8000).trim(), img = String(p.image || ''), parts = [];
+  var m = img.match(/^data:(image\/(?:jpeg|png|webp|heic|heif));base64,([A-Za-z0-9+\/=]+)$/);
+  if (img && !m) return { ok: false, error: '画像を読めませんでした。JPEG か PNG のスクリーンショットを選んでください' };
+  if (m && m[2].length > 6000000) return { ok: false, error: '画像が大きすぎます' };
+  if (m) parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+  if (!text && !parts.length) return { ok: false, error: '予約内容を貼るか、スクリーンショットを選んでください' };
+  if (!webhook_('GEMINI_API_KEY')) return { ok: false, error: 'AI の鍵（GEMINI_API_KEY）がまだ登録されていません' };
+  var today = todayYmd_();
+  var prompt = 'ホテルの予約内容（予約完了メールや予約画面）から、次を抜き出して JSON で返す。\n'
+    + '- date：チェックイン日（yyyy-mm-dd）。年が書いていなければ、きょう（' + today + '）より後でいちばん近い日にする\n'
+    + '- nights：泊数（整数。チェックアウト日しかなければ、チェックイン日との差）\n'
+    + '- name：ホテル名（予約サイトの名前やプラン名ではなく、ホテルそのものの名前）\n'
+    + '- address：ホテルの住所（書いていなければ空文字。郵便番号はつけない）\n'
+    + '- checkin：チェックインの時刻（例 15:00。なければ空文字）\n'
+    + '予約番号・電話番号・料金・予約者の名前やメールアドレスは返さない。書いていないことを想像で足さない。分からない項目は空文字（nights は 0）。'
+    + (text ? '\n\n【予約内容】\n' + text : '\n\n（予約内容は画像）');
+  var obj = gemini_(prompt, HOTEL_READ_SCHEMA, 400, parts, 0.1);
+  if (!obj || obj.date === undefined) return { ok: false, error: 'AI が読み取れませんでした。少しおいて、もう一度押してください' };
+  var out = { date: hotelYmd_(obj.date), nights: Math.max(0, Math.min(14, Math.floor(Number(obj.nights) || 0))),
+    name: masterText_(obj.name, 40), address: masterText_(String(obj.address || '').replace(/〒?\s*\d{3}[-－]\d{4}\s*/, ''), 100),
+    checkin: masterText_(obj.checkin, 10), addressFrom: '' };
+  if (out.address) out.addressFrom = 'text';
+  else if (out.name) { out.address = findAddress_(out.name); if (out.address) out.addressFrom = 'map'; }
+  if (!out.date && !out.name) return { ok: false, error: '宿泊日もホテル名も見つかりませんでした。予約内容を確かめてください' };
+  return { ok: true, item: out };
+}
+// ホテル名 → 住所（Google マップ）。見つからなければ空
+function findAddress_(q) {
+  try {
+    var r = Maps.newGeocoder().setLanguage('ja').setRegion('jp').geocode(String(q || ''));
+    if (r && r.status === 'OK' && r.results && r.results.length) {
+      return String(r.results[0].formatted_address || '').replace(/^日本、\s*/, '').replace(/〒?\s*\d{3}-\d{4}\s*/, '').trim().slice(0, 100);
+    }
+  } catch (e) { Logger.log('住所を探せませんでした: ' + e.message); }
+  return '';
+}
 // 泊まる本人の分（ポータルのホーム・稼働費）：きのうから90日先まで。名前で引く（合言葉はいらない）
 function myHotels_(name) {
   name = String(name || '').trim();
@@ -1352,14 +1394,14 @@ function doGet(e) {
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   }
-  return json_({ ok: true, status: 'ready', version: CODE_VERSION, dedupe: true, gain: true, teamPass: true, cheer: true, remind: true, yearReview: true, logError: true, roster: true, contacts: true, master: true, coach: true, hotels: true });
+  return json_({ ok: true, status: 'ready', version: CODE_VERSION, dedupe: true, gain: true, teamPass: true, cheer: true, remind: true, yearReview: true, logError: true, roster: true, contacts: true, master: true, coach: true, hotels: true, hotelRead: true });
 }
 
 function doPost(e) {
   // ロックのいらないもの（不具合の記録・締めの声かけ・不具合の一覧・課題の読み出し）は、日報の送信を待たせないよう先に返す
   var p0 = null;
   try { p0 = JSON.parse(e.postData.contents); } catch (ignore) {}
-  var free = { logError: logError_, remind: remind_, errors: errors_, coach: coach_, coachSum: coachSum_ };
+  var free = { logError: logError_, remind: remind_, errors: errors_, coach: coach_, coachSum: coachSum_, hotelRead: hotelRead_ };
   if (p0 && free.hasOwnProperty(p0.action)) {
     try { return json_(free[p0.action](p0)); }
     catch (err) { return json_({ ok: false, error: String(err) }); }
