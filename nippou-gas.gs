@@ -14,7 +14,7 @@
 
 var SHEET_ID = '1ffkmHDt_sz1ZQ3ZB_fXIaJeFhuW0wSI7bqwMpC9Z33g';
 // コードの版。/exec をブラウザで開くと表示されるので、再デプロイが反映されたかの確認に使う。
-var CODE_VERSION = '2026-12-03';
+var CODE_VERSION = '2026-12-04';
 var SHEET_NAME = '日報';
 // Teams自動投稿を使わない場合は空文字のままでOK（コピペ運用ならシート保存のみで十分）
 var TEAMS_WEBHOOK_URL = '';
@@ -1202,12 +1202,14 @@ function contacts_(p) {
 
 // ═══ ホテル（宿泊の予約を、泊まる人に知らせる） ═══
 // みんなの状況（合言葉）で入れる・直す・外す。泊まる人は、ポータルのホームと稼働費で自分の分だけ見られる。
-// 「ホテル」シート：ID・宿泊日（1泊目の日）・泊数・ホテル名・住所・泊まる人（、区切り）・メモ・作った日時・外した日
+// 「ホテル」シート：ID・宿泊日（1泊目の日）・泊数・ホテル名・住所・泊まる人（、区切り）・メモ・作った日時・外した日・予約者名
+// 予約者名：予約した名前（泊まる人と違うことがある。チェックインで言う名前）
 var HOTEL_SHEET = 'ホテル';
-var HOTEL_HEAD = ['ID', '宿泊日', '泊数', 'ホテル名', '住所', '泊まる人', 'メモ', '作った日時', '外した日'];
+var HOTEL_HEAD = ['ID', '宿泊日', '泊数', 'ホテル名', '住所', '泊まる人', 'メモ', '作った日時', '外した日', '予約者名'];
 function hotelSheet_(create) {
   var ss = SpreadsheetApp.openById(SHEET_ID), sh = ss.getSheetByName(HOTEL_SHEET);
   if (!sh && create) { sh = ss.insertSheet(HOTEL_SHEET); sh.appendRow(HOTEL_HEAD); sh.setFrozenRows(1); }
+  else if (sh && !String(sh.getRange(1, 10).getValue() || '').trim()) sh.getRange(1, 10, 1, 1).setValues([['予約者名']]);   // 後から足した列
   return sh;
 }
 function hotelYmd_(v) {
@@ -1227,10 +1229,10 @@ function readHotels_() {
     return { row: i + 2, id: String(r[0] || ''), date: date, nights: nights, out: date ? hotelShift_(date, nights) : '',
       name: String(r[3] || '').trim(), address: String(r[4] || '').trim(),
       people: String(r[5] || '').split(/[、,，]/).map(function(x) { return x.trim(); }).filter(String),
-      memo: String(r[6] || '').trim(), hidden: String(r[8] || '').trim() };
+      memo: String(r[6] || '').trim(), hidden: String(r[8] || '').trim(), booker: String(r[9] || '').trim() };
   }).filter(function(h) { return h.id && h.date && h.name; });
 }
-function hotelOut_(h) { return { id: h.id, date: h.date, nights: h.nights, out: h.out, name: h.name, address: h.address, people: h.people, memo: h.memo }; }
+function hotelOut_(h) { return { id: h.id, date: h.date, nights: h.nights, out: h.out, name: h.name, address: h.address, people: h.people, memo: h.memo, booker: h.booker }; }
 // みんなの状況の一覧：外していない分のうち、チェックアウトが45日前より後のもの（日付の早い順）
 function hotelList_(p) {
   if (!teamOk_(p.token)) return { ok: false, expired: true, error: '合言葉を確かめられませんでした。みんなの状況に入り直してください' };
@@ -1253,7 +1255,7 @@ function hotelSave_(p) {
     return hotelList_(p);
   }
   var date = hotelYmd_(x.date), nights = Number(x.nights);
-  var name = masterText_(x.name, 40), address = masterText_(x.address, 100), memo = masterText_(x.memo, 100);
+  var name = masterText_(x.name, 40), address = masterText_(x.address, 100), memo = masterText_(x.memo, 100), booker = masterText_(x.booker, 30);
   var people = (Array.isArray(x.people) ? x.people : String(x.people || '').split(/[、,，]/)).map(function(n) { return masterText_(n, 20); }).filter(String);
   if (!date) return { ok: false, error: '宿泊日を入れてください' };
   if (!(nights >= 1 && nights <= 14 && Math.floor(nights) === nights)) return { ok: false, error: '泊数は1〜14で入れてください' };
@@ -1261,14 +1263,14 @@ function hotelSave_(p) {
   if (!address) return { ok: false, error: '住所を入れてください（稼働費の距離にも使います）' };
   if (!people.length) return { ok: false, error: '泊まる人を選んでください' };
   var row = [op === 'add' ? Utilities.getUuid().slice(0, 8) : cur.id, date, nights, name, address, people.join('、'), memo,
-    op === 'add' ? new Date() : sh.getRange(cur.row, 8).getValue(), ''];
+    op === 'add' ? new Date() : sh.getRange(cur.row, 8).getValue(), '', booker];
   if (op === 'add') sh.appendRow(row); else sh.getRange(cur.row, 1, 1, HOTEL_HEAD.length).setValues([row]);
   return hotelList_(p);
 }
 // 予約内容（予約完了メールの文・予約画面のスクリーンショット）から、宿泊日・泊数・ホテル名・住所を読む（AI）。
 // 住所が書いていなければ、ホテル名から Google マップで探す。保存はしない（入力欄に入れて、人が確かめてから保存する）
-var HOTEL_READ_SCHEMA = { type: 'OBJECT', properties: { date: { type: 'STRING' }, nights: { type: 'INTEGER' }, name: { type: 'STRING' }, address: { type: 'STRING' }, checkin: { type: 'STRING' } },
-  required: ['date', 'nights', 'name', 'address', 'checkin'] };
+var HOTEL_READ_SCHEMA = { type: 'OBJECT', properties: { date: { type: 'STRING' }, nights: { type: 'INTEGER' }, name: { type: 'STRING' }, address: { type: 'STRING' }, checkin: { type: 'STRING' }, booker: { type: 'STRING' } },
+  required: ['date', 'nights', 'name', 'address', 'checkin', 'booker'] };
 function hotelRead_(p) {
   if (!teamOk_(p.token)) return { ok: false, expired: true, error: '合言葉を確かめられませんでした。みんなの状況に入り直してください' };
   var text = String(p.text || '').slice(0, 8000).trim(), img = String(p.image || ''), parts = [];
@@ -1285,13 +1287,14 @@ function hotelRead_(p) {
     + '- name：ホテル名（予約サイトの名前やプラン名ではなく、ホテルそのものの名前）\n'
     + '- address：ホテルの住所（書いていなければ空文字。郵便番号はつけない）\n'
     + '- checkin：チェックインの時刻（例 15:00。なければ空文字）\n'
-    + '予約番号・電話番号・料金・予約者の名前やメールアドレスは返さない。書いていないことを想像で足さない。分からない項目は空文字（nights は 0）。'
+    + '- booker：予約者の名前（宿泊者代表・予約者氏名。書いてあるとおり。なければ空文字）\n'
+    + '予約番号・電話番号・料金・メールアドレスは返さない。書いていないことを想像で足さない。分からない項目は空文字（nights は 0）。'
     + (text ? '\n\n【予約内容】\n' + text : '\n\n（予約内容は画像）');
   var obj = gemini_(prompt, HOTEL_READ_SCHEMA, 400, parts, 0.1);
   if (!obj || obj.date === undefined) return { ok: false, error: 'AI が読み取れませんでした。少しおいて、もう一度押してください' };
   var out = { date: hotelYmd_(obj.date), nights: Math.max(0, Math.min(14, Math.floor(Number(obj.nights) || 0))),
     name: masterText_(obj.name, 40), address: masterText_(String(obj.address || '').replace(/〒?\s*\d{3}[-－]\d{4}\s*/, ''), 100),
-    checkin: masterText_(obj.checkin, 10), addressFrom: '' };
+    checkin: masterText_(obj.checkin, 10), booker: masterText_(obj.booker, 30), addressFrom: '' };
   if (out.address) out.addressFrom = 'text';
   else if (out.name) { out.address = findAddress_(out.name); if (out.address) out.addressFrom = 'map'; }
   if (!out.date && !out.name) return { ok: false, error: '宿泊日もホテル名も見つかりませんでした。予約内容を確かめてください' };
@@ -1314,7 +1317,7 @@ function myHotels_(name) {
   var today = todayYmd_(), from = hotelShift_(today, -1), to = hotelShift_(today, 90);
   var list = readHotels_().filter(function(h) { return !h.hidden && h.people.indexOf(name) >= 0 && h.out >= from && h.date <= to; })
     .sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; })
-    .map(function(h) { return { id: h.id, date: h.date, nights: h.nights, out: h.out, name: h.name, address: h.address, memo: h.memo }; });
+    .map(function(h) { return { id: h.id, date: h.date, nights: h.nights, out: h.out, name: h.name, address: h.address, memo: h.memo, booker: h.booker }; });
   return { ok: true, today: today, hotels: list };
 }
 
