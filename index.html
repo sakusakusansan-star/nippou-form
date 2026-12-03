@@ -84,11 +84,11 @@
     display: flex; align-items: center; gap: 6px;
   }
   .eyebrow::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  h1 { margin: 4px 0 0; font-size: 30px; font-weight: 700; letter-spacing: 2px; line-height: 1.1; }
+  h1 { margin: 4px 0 0; font-size: 30px; font-weight: 900; letter-spacing: 2px; line-height: 1.1; }
   .date-pill {
     position: relative; display: inline-flex; align-items: center; gap: 8px;
     background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
-    padding: 6px 12px 6px 10px; margin-top: 6px; font-weight: 700; font-size: 13px; white-space: nowrap;
+    padding: 6px 12px 6px 10px; margin-top: 6px; font-weight: 800; font-size: 13px; white-space: nowrap;
   }
   .date-pill svg { width: 16px; height: 16px; color: var(--muted); }
   .date-pill input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
@@ -112,12 +112,12 @@
   }
 
   /* ─── 基本情報 ─── */
-  .profile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  .profile { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
   .profile-view { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
   .avatar {
     width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
     display: grid; place-items: center;
-    background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: 17px;
+    background: var(--accent-soft); color: var(--accent-text); font-weight: 900; font-size: 17px;
   }
   .who { flex: 1; min-width: 0; }
   .who-name { font-weight: 700; font-size: 16px; }
@@ -156,7 +156,7 @@
   /* ─── 今日のスコア ─── */
   .score {
     display: grid; grid-template-columns: repeat(3, 1fr);
-    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
     padding: 18px 4px 16px;
   }
   .score > div { text-align: center; padding: 0 6px; }
@@ -168,7 +168,7 @@
 
   /* ─── セクション ─── */
   .sec-head { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 2px 0; }
-  .sec-head h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 1px; }
+  .sec-head h2 { margin: 0; font-size: 16px; font-weight: 900; letter-spacing: 1px; }
   .sec-head .total { font-size: 13px; color: var(--muted); }
   .sec-head .total b { font-size: 17px; color: var(--text); }
 
@@ -183,7 +183,7 @@
     width: 100%; height: 100%;
     display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
     gap: 8px; text-align: left;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
     padding: 12px 14px; min-height: 104px;
     user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
     transition: transform .08s ease, border-color .15s ease, background .15s ease;
@@ -197,7 +197,7 @@
 
   .tile-plus {
     position: absolute; right: 10px; bottom: 10px;
-    width: 48px; height: 48px; border-radius: 10px;
+    width: 48px; height: 48px; border-radius: 14px;
     display: grid; place-items: center;
     background: var(--surface-2); border: 1px solid var(--line-strong);
     color: var(--text); font-size: 28px; font-weight: 500; line-height: 1;
@@ -215,14 +215,14 @@
   .tile.zero .tile-minus { visibility: hidden; }
 
   /* 商品とアプローチ：カードを並べず、行で並べる（獲得報告と同じ）。［商品名］［−］［数］［＋］、0件は薄く */
-  .tiles.list { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  .tiles.list { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
   .tiles.list .tile { display: flex; align-items: center; min-height: 58px; }
   .tiles.list .tile + .tile { border-top: 1px solid var(--line); }
   .tiles.list .tile-hit { flex: 1; min-width: 0; width: auto; height: auto; align-self: stretch; min-height: 0; flex-direction: row; align-items: center; justify-content: flex-start;
-    padding: 0 0 0 16px; background: none; border: 0; border-radius: 12px; }
+    padding: 0 0 0 16px; background: none; border: 0; border-radius: 16px; }
   .tiles.list .tile:not(.zero) .tile-hit { border-color: transparent; }
   .tiles.list .tile-hit:active { transform: none; background: var(--surface-2); }
-  .tiles.list .t-label { font-size: 15px; font-weight: 700; line-height: 1.3; word-break: break-all; }
+  .tiles.list .t-label { font-size: 15px; font-weight: 800; line-height: 1.3; word-break: break-all; }
   .tiles.list .t-num { width: 46px; flex: none; text-align: center; font-size: 30px; }
   .tiles.list .tile-minus { position: static; flex: none; width: 40px; height: 40px; border-radius: 12px; font-size: 20px;
     background: var(--surface); border: 1px solid var(--line-strong); color: var(--text); }
@@ -240,7 +240,7 @@
   .tile.hero .t-num { font-size: 52px; color: var(--accent-text); }
   .tile.hero.zero .t-num { color: var(--accent-text); opacity: .45; }
   .tile.hero .tile-plus {
-    position: static; width: 64px; height: 64px; border-radius: 12px; font-size: 36px; font-weight: 700;
+    position: static; width: 64px; height: 64px; border-radius: 18px; font-size: 36px; font-weight: 700;
     background: var(--accent); border-color: var(--accent); color: var(--accent-ink);
   }
   .tile.hero .tile-hit:active .tile-plus { background: var(--accent-text); border-color: var(--accent-text); color: var(--bg); }
@@ -271,7 +271,7 @@
   .target-row b { color: var(--text); }
   .target-row.set { border-style: solid; border-color: var(--line); background: var(--surface); }
 
-  .note-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .note-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
   .note-card textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
 
   .foot {
@@ -288,9 +288,9 @@
   }
   .bar-inner { max-width: calc(var(--sg-page-w, 560px) - 32px); margin: 0 auto; }
   .primary {
-    width: 100%; min-height: 54px; border: none; border-radius: 10px;
+    width: 100%; min-height: 54px; border: none; border-radius: 14px;
     background: var(--accent); color: var(--accent-ink);
-    font-size: 17px; font-weight: 700; letter-spacing: 1px;
+    font-size: 17px; font-weight: 900; letter-spacing: 1px;
     transition: transform .08s ease;
   }
   .primary:active { transform: scale(0.98); }
@@ -309,18 +309,18 @@
   @keyframes up { from { transform: translateY(40px); opacity: 0; } }
   .sheet-inner { max-width: var(--sg-page-w, 560px); margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
   .grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); margin: 0 auto 4px; }
-  .sheet h3 { margin: 0; font-size: 18px; font-weight: 700; }
+  .sheet h3 { margin: 0; font-size: 18px; font-weight: 900; }
   .sheet .sub { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
   .text-btn { background: none; border: none; color: var(--muted); font-size: 14px; padding: 10px; text-decoration: underline; }
 
   .stepper { display: grid; grid-template-columns: 64px 1fr 64px; gap: 10px; align-items: center; }
   .stepper button {
-    height: 60px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line);
+    height: 60px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line);
     font-size: 26px; font-weight: 700;
   }
   .stepper input {
     height: 60px; text-align: center; font-size: 30px; font-weight: 700;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 10px; width: 100%;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; width: 100%;
   }
   .two-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .two-inputs label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
@@ -334,11 +334,11 @@
   }
 
   /* ─── Discord プレビュー ─── */
-  .dc { background: var(--dc-bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 12px; }
+  .dc { background: var(--dc-bg); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
   .dc-msg { display: flex; gap: 10px; }
   .dc-avatar {
     width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
-    background: #5865F2; color: #FFFFFF; font-weight: 700; font-size: 15px;
+    background: #5865F2; color: #FFFFFF; font-weight: 900; font-size: 15px;
   }
   .dc-main { flex: 1; min-width: 0; }
   .dc-name { font-size: 14px; font-weight: 700; color: var(--dc-head); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -370,22 +370,22 @@
   .check svg { width: 34px; height: 34px; }
   .check path { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw .45s .1s ease forwards; }
   @keyframes draw { to { stroke-dashoffset: 0; } }
-  .done-hero h2 { margin: 0; font-size: 22px; font-weight: 700; }
+  .done-hero h2 { margin: 0; font-size: 22px; font-weight: 900; }
   .done-hero p { margin: 8px auto 0; max-width: 34em; font-size: 13px; color: var(--muted); line-height: 1.6; }
   .done-hero p.warn { color: var(--accent-text); }
   .achieved { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 700; color: var(--good); background: var(--good-soft); border-radius: 999px; padding: 5px 12px; }
-  .month { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 14px; }
+  .month { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 14px; }
   /* 送ったあとの「次はこれ」：次のシフトと、ほかの画面へ */
   .next-box[hidden] { display: none; }
-  .next-shift { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
+  .next-shift { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; font-size: 14px; font-weight: 800; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
   .next-shift[hidden] { display: none; }
   .next-shift small { display: block; font-size: 11.5px; font-weight: 700; color: var(--muted); }
   .next-shift .ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--sg-blue-tint, #E9EEF6); color: var(--sg-blue, #294780); flex: none; }
   .next-shift .ic svg { width: 18px; height: 18px; }
   .next-links { display: flex; flex-wrap: wrap; gap: 8px; }
-  .next-links a.contact { flex-basis: 100%; border-color: var(--sg-amber, #8A5A00); color: var(--sg-amber, #8A5A00); font-weight: 700; }
+  .next-links a.contact { flex-basis: 100%; border-color: var(--sg-amber, #8A5A00); color: var(--sg-amber, #8A5A00); font-weight: 800; }
   .next-links a { flex: 1 1 30%; text-align: center; text-decoration: none; background: var(--surface); border: 1px solid var(--line); color: var(--sg-ink, inherit);
-    border-radius: 10px; padding: 11px 8px; font-size: 14px; font-weight: 700; }
+    border-radius: 14px; padding: 11px 8px; font-size: 14px; font-weight: 800; }
   .month-title { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 12px; }
   .month-grid { display: grid; grid-template-columns: repeat(3, 1fr); }
   .month-grid > div { text-align: center; }
@@ -397,7 +397,7 @@
   .compare b { color: var(--text); }
   .compare .up { color: var(--good); font-weight: 700; }
   .compare .flat { color: var(--muted); font-weight: 700; }
-  details.copy { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  details.copy { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
   details.copy summary { padding: 14px; font-size: 14px; font-weight: 700; cursor: pointer; color: var(--muted); }
   details.copy pre {
     margin: 0 14px 12px; padding: 12px; border-radius: 10px; background: var(--surface-2);
@@ -418,7 +418,7 @@
   }
 
   /* ═══ 共通の見た目（sieg-theme.css）に合わせる ═══ */
-  .primary { background: var(--sg-primary); color: var(--sg-on-primary); border-radius: 10px; min-height: 52px; font-size: 16px; letter-spacing: .04em; }   /* .sg-primary と同じ形 */
+  .primary { background: var(--sg-primary); color: var(--sg-on-primary); border-radius: 14px; min-height: 52px; font-size: 16px; letter-spacing: .04em; }   /* .sg-primary と同じ形 */
   .eyebrow { font-size: 11px; letter-spacing: .14em; }
 
   /* ═══ 新しいデザイン：キャリアは選んだときキャリアの色で・数字は数字だけの書体 ═══ */
@@ -547,7 +547,7 @@
     <div class="msg" id="confirm-msg" hidden></div>
     <div class="actions">
       <button type="button" class="primary" id="send">送信する</button>
-      <button type="button" class="text-btn" data-close>修正する</button>
+      <button type="button" class="text-btn" data-close>直す</button>
     </div>
   </div>
 </div>
@@ -563,7 +563,7 @@
     </div>
     <div class="actions">
       <button type="button" class="primary" id="edit-save">決定</button>
-      <button type="button" class="text-btn" data-close>キャンセル</button>
+      <button type="button" class="text-btn" data-close>やめる</button>
     </div>
   </div>
 </div>
@@ -573,7 +573,7 @@
     <div class="grabber"></div>
     <div>
       <h3 id="target-title">MNP目標</h3>
-      <div class="sub">複数日イベントのときに使います。今日のMNPは自動で加算され、同じ稼働場所で続けて送ると翌日に引き継がれます</div>
+      <div class="sub">複数日のイベント用。今日のMNPは自動で足され、同じ場所で続けて送ると翌日に引き継ぎます</div>
     </div>
     <div class="two-inputs">
       <div><label for="target">目標</label><input type="number" class="text-input" id="target" inputmode="numeric" min="0" placeholder="0"></div>
