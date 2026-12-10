@@ -108,7 +108,7 @@ assert.strictEqual(mnpCount_([{ label: 'SMNP', count: 2 }, { label: 'YMNP', coun
 
 // ─── 読み込み（未設定のとき）───
 let r = get({});
-assert.strictEqual(r.version, '2026-12-10');
+assert.strictEqual(r.version, '2026-12-11');
 assert.strictEqual(r.roster, true);
 assert.ok(r.remind && r.yearReview && r.logError, '新しい読み書きがある');
 assert.strictEqual(r.teamPass, true);
@@ -323,6 +323,10 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
   assert.ok(prompt.includes('本人の文をそのまま「」でくくって引用') && prompt.includes('言い方の例を「」で1つ'), '引用と言い方の例');
   assert.deepStrictEqual(body.generationConfig.responseSchema.required, ['cheer', 'grow', 'notice', 'undone', 'next', 'todo', 'prevTodo', 'prevResult']);
   assert.ok(!prompt.includes('鈴木') && !prompt.includes('毛利'), 'ほかの人の日報は渡さない');
+  // お手本と現場の知識は、本人の日報より前に入る
+  const at = k => prompt.indexOf('\n' + k);
+  assert.ok(at('【お手本】（') > 0 && at('【現場の知識】（') > at('【お手本】（') && at('【ここから本人の日報】') > at('【現場の知識】（') && prompt.indexOf('名前：') > at('【ここから本人の日報】'), 'お手本・知識・日報の順');
+  assert.ok(prompt.includes('書いていない＝やっていない、ではない') && prompt.includes('事実か分からない得を言う言い方は使わない'), 'よくない書き方');
   assert.ok(gemini[0].url.includes('gemini-2.5-flash'));
   // 2回目は残したものを返す（AIは呼ばない）
   c = get({ action: 'cheer', name: '山内' });
@@ -374,6 +378,10 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
   // 判定がおかしい言葉なら「わからない」
   const adv = adviceFrom_({ cheer: 'えらい', prevTodo: '声かけを増やす', prevResult: 'たぶん' }, [{ key: 'a', date: today, note: '' }, { key: 'b', date: old, note: '' }], {});
   assert.deepStrictEqual(adv.prev, { todo: '声かけを増やす', result: 'わからない' });
+  // 書いていないことだけを理由にした文は外す（ほかの文は残す）
+  const abs = adviceFrom_({ cheer: 'えらい', notice: 'きょうの所感には出てこないね。', undone: '戻りの回収については記載がない。あしたは回収から入ろう。' }, [{ key: 'a', date: today, note: '' }], {});
+  assert.strictEqual(abs.notice, '');
+  assert.strictEqual(abs.undone, 'あしたは回収から入ろう。');
   // 引用の確かめ方（日付があればその日の日報で・…で省いた引用・短い引用）
   const notes = [{ date: '2026-11-22', note: '外現場で寒さもあり、足止めに苦労してしまった。' }, { date: '2026-11-23', note: '奥さまがドコモで機変していた' }];
   assert.strictEqual(checkQuotes_('11/22に「外現場で寒さもあり足止めに苦労してしまった」と書いているね。', notes), '11/22に「外現場で寒さもあり足止めに苦労してしまった」と書いているね。');
