@@ -108,7 +108,7 @@ assert.strictEqual(mnpCount_([{ label: 'SMNP', count: 2 }, { label: 'YMNP', coun
 
 // ─── 読み込み（未設定のとき）───
 let r = get({});
-assert.strictEqual(r.version, '2026-12-04');
+assert.strictEqual(r.version, '2026-12-10');
 assert.strictEqual(r.roster, true);
 assert.ok(r.remind && r.yearReview && r.logError, '新しい読み書きがある');
 assert.strictEqual(r.teamPass, true);
@@ -307,6 +307,10 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
   assert.strictEqual(gemini.length, 1);
   const body = gemini[0].body, prompt = body.contents[0].parts[0].text;
   assert.strictEqual(body.generationConfig.responseMimeType, 'application/json');
+  // 少し考えてから書く・ばらつきは抑えめ（考えた分、出力の上限も広げる）
+  assert.strictEqual(body.generationConfig.temperature, 0.5);
+  assert.ok(body.generationConfig.thinkingConfig.thinkingBudget === 1024 || body.generationConfig.thinkingConfig.thinkingLevel === 'low', JSON.stringify(body.generationConfig.thinkingConfig));
+  assert.ok(body.generationConfig.maxOutputTokens >= 1800);
   // 所感を中心に、過去の日報（所感つき）と照らし合わせる。アプローチ・着座の件数は渡さない
   const data = prompt.split('名前：')[1];
   assert.ok(data.includes('【直近7日】日報2回　獲得2件') && data.includes('【その前の7日】日報2回　獲得0件'), data);
