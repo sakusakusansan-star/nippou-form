@@ -14,7 +14,7 @@
 
 var SHEET_ID = '1ffkmHDt_sz1ZQ3ZB_fXIaJeFhuW0wSI7bqwMpC9Z33g';
 // コードの版。/exec をブラウザで開くと表示されるので、再デプロイが反映されたかの確認に使う。
-var CODE_VERSION = '2026-12-04';
+var CODE_VERSION = '2026-12-10';
 var SHEET_NAME = '日報';
 // Teams自動投稿を使わない場合は空文字のままでOK（コピペ運用ならシート保存のみで十分）
 var TEAMS_WEBHOOK_URL = '';
@@ -494,6 +494,8 @@ var TODO_MAX_LEN = 50;     // 次やること（AIには30文字以内と頼む�
 var PREV_RESULTS = ['できた', 'まだ', 'わからない'];
 var HINT_MAX_LEN = 200;   // アドバイスは過去の日報と照らし合わせて書くので、長めでよい（AIには120文字までと頼み、これは念のための上限）
 var CHEER_MODELS = ['gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash'];   // 経費精算の領収書読み取りと同じ順
+var CHEER_TEMPERATURE = 0.5;     // 日報へのアドバイスのばらつき（前は 0.8）
+var CHEER_THINK_BUDGET = 1024;    // 日報へのアドバイスで、書く前に考えてよい量（前は 0＝考えない）
 
 function cheerSheet_() {
   var ss = SpreadsheetApp.openById(SHEET_ID);
@@ -671,8 +673,10 @@ function makeCheer_(name, reports, today, todos) {
     var model = CHEER_MODELS[i];
     var payload = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.8, maxOutputTokens: 800, responseMimeType: 'application/json', responseSchema: CHEER_SCHEMA,
-        thinkingConfig: /gemini-2\.5/.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' } }
+      // 少し考えてから書かせる・ばらつきを抑える（的外れを減らす）。考えた分も出力の上限に数えられるので、上限はその分広げる。
+      // アドバイスはホームを開いたときに裏で1日1回作って残すので、少し遅くなっても待たせない
+      generationConfig: { temperature: CHEER_TEMPERATURE, maxOutputTokens: 800 + CHEER_THINK_BUDGET, responseMimeType: 'application/json', responseSchema: CHEER_SCHEMA,
+        thinkingConfig: /gemini-2\.5/.test(model) ? { thinkingBudget: CHEER_THINK_BUDGET } : { thinkingLevel: 'low' } }
     };
     try {
       var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key), {
