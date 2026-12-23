@@ -14,7 +14,7 @@
 
 var SHEET_ID = '1ffkmHDt_sz1ZQ3ZB_fXIaJeFhuW0wSI7bqwMpC9Z33g';
 // コードの版。/exec をブラウザで開くと表示されるので、再デプロイが反映されたかの確認に使う。
-var CODE_VERSION = '2026-12-11';
+var CODE_VERSION = '2026-12-23';
 var SHEET_NAME = '日報';
 // Teams自動投稿を使わない場合は空文字のままでOK（コピペ運用ならシート保存のみで十分）
 var TEAMS_WEBHOOK_URL = '';
@@ -381,25 +381,34 @@ function reviewAi_(name, year, s) {
   return text;
 }
 // Gemini に JSON で答えてもらう（ひとことと同じモデルの順）。だめなら null
-function gemini_(prompt, schema, maxTokens, extraParts, temperature) {
+// opt（なくてよい）… models：使う AI の種類の順／level：考える量（minimal・low・medium。none は指定しない）／need：必ず要る項目（なければ次の種類で作り直す）
+//                    ／plain：true なら、ばらつき（temperature）を指定しない（新しい種類では指定しないのが決まり）
+var geminiTried_ = [];   // さいごに呼んだ AI の種類と結果の番号（うまくいかないときの手がかり。接客の練習で画面に返す）
+function gemini_(prompt, schema, maxTokens, extraParts, temperature, opt) {
+  opt = opt || {};
+  geminiTried_ = [];
   var key = webhook_('GEMINI_API_KEY');
   if (!key) return null;
-  for (var i = 0; i < CHEER_MODELS.length; i++) {
-    var model = CHEER_MODELS[i];
-    var payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }].concat(extraParts || []) }],
-      generationConfig: { temperature: temperature == null ? 0.8 : temperature, maxOutputTokens: maxTokens || 400, responseMimeType: 'application/json', responseSchema: schema,
-        thinkingConfig: /gemini-2\.5/.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' } }
-    };
+  var models = opt.models && opt.models.length ? opt.models : CHEER_MODELS, level = opt.level || 'minimal';
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
+    var config = { maxOutputTokens: maxTokens || 400, responseMimeType: 'application/json', responseSchema: schema };
+    if (level !== 'none') config.thinkingConfig = /gemini-2\.5/.test(model) ? { thinkingBudget: level === 'minimal' ? 0 : 1024 } : { thinkingLevel: level };
+    if (!opt.plain) config.temperature = temperature == null ? 0.8 : temperature;
+    var payload = { contents: [{ role: 'user', parts: [{ text: prompt }].concat(extraParts || []) }], generationConfig: config };
     try {
       var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key), {
         method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true
       });
+      geminiTried_.push(model + ':' + res.getResponseCode());
       if (res.getResponseCode() !== 200) { Logger.log('Gemini ' + model + ' HTTP ' + res.getResponseCode()); continue; }
       var json = JSON.parse(res.getContentText());
       var parts = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts || [];
       var raw = parts.map(function(x) { return x.text || ''; }).join('');
-      try { return JSON.parse(raw); } catch (e) { return { text: raw }; }
+      var obj;
+      try { obj = JSON.parse(raw); } catch (e) { obj = { text: raw }; }
+      if (opt.need && !(obj && obj[opt.need])) { Logger.log('Gemini ' + model + ' ' + opt.need + ' がない'); continue; }
+      return obj;
     } catch (e2) {
       Logger.log('Gemini ' + model + ' ' + e2.message);
     }
@@ -1435,6 +1444,183 @@ function coachSum_(p) {
   return out;
 }
 
+// ═══ 接客の練習（ポータルの practice.html） ═══
+// ぼのぼのがお客さん役になって、スタッフと文字でやりとりする。終わったら、良かったところと直すところを返す。
+// 場面・お客さん・話し方の決まり・現場の知識・使う AI の種類は、ポータルの practice.json に書いてある。
+// practice.json を直して公開すれば、この GAS を貼り替えなくても10分ほどで変わる。
+//   mode 'talk'   … お客さんの次の返事。say（言葉）・mood（気持ち 1〜5）・told（話した「聞かれたら話すこと」の番号）・
+//                    end（talk 続く／buy 決まった／next また会う約束／leave 帰った／time やりとりの回数がおわった）
+//   mode 'review' … ふりかえり。good（良かったところ 1〜2つ）・fix（直すところ 1つ）・next（次にやること）
+// 会話はシートにも Discord にも残さない。名前は名簿にあるか確かめるだけで、AI には送らない。
+// 名前は who で受け取る（name だと、更新前の GAS が日報として記録してしまうため）
+var PRACTICE_URL = 'https://sakusakusansan-star.github.io/sieg-portal/practice.json';
+var PRACTICE_CHARS = 200;                          // スタッフが1回に送れる長さ
+var PRACTICE_TURNS = 8, PRACTICE_TURNS_MAX = 12;    // スタッフが話せる回数（practice.json の turns）
+var PRACTICE_ALL = 300, PRACTICE_ALL_MAX = 1000;    // 1日に AI を呼ぶ回数（全員）。日報のひとことなど、ほかの AI の分を残す
+var PRACTICE_ONE = 80, PRACTICE_ONE_MAX = 200;      // 〃（1人）
+var PRACTICE_ENDS = ['talk', 'buy', 'next', 'leave'];
+var PRACTICE_TALK_SCHEMA = { type: 'OBJECT', properties: { say: { type: 'STRING' }, mood: { type: 'INTEGER' }, told: { type: 'ARRAY', items: { type: 'INTEGER' } }, end: { type: 'STRING', enum: PRACTICE_ENDS } },
+  required: ['say', 'mood', 'told', 'end'] };
+var PRACTICE_REVIEW_SCHEMA = { type: 'OBJECT', properties: {
+  good: { type: 'ARRAY', items: { type: 'OBJECT', properties: { quote: { type: 'STRING' }, why: { type: 'STRING' } }, required: ['quote', 'why'] } },
+  fix: { type: 'OBJECT', properties: { quote: { type: 'STRING' }, why: { type: 'STRING' }, say: { type: 'STRING' } }, required: ['quote', 'why', 'say'] },
+  next: { type: 'STRING' } }, required: ['good', 'fix', 'next'] };
+
+// practice.json を読む（10分は覚えておく。画面の版 want とちがえば、1分に1回まで読み直す）。読めないときは、6時間以内に読めた分を使う
+function practiceData_(want) {
+  var cache = CacheService.getScriptCache(), hit = cache.get('pracData');
+  if (hit) { try { var had = JSON.parse(hit); if (!want || had.v === want || cache.get('pracTry')) return had; } catch (e0) {} }
+  try { cache.put('pracTry', '1', 60); } catch (e4) {}
+  try {
+    var res = UrlFetchApp.fetch(PRACTICE_URL + '?t=' + Math.floor(Date.now() / 60000), { muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) {
+      var text = res.getContentText('UTF-8'), d = JSON.parse(text);
+      if (d && d.rules && d.rules.talk && d.rules.review && d.shops && d.scenes && d.scenes.length) {
+        try { cache.put('pracData', text, 600); cache.put('pracLast', text, 21600); } catch (e1) {}
+        return d;
+      }
+    }
+    Logger.log('practice.json を読めませんでした: ' + res.getResponseCode());
+  } catch (e2) { Logger.log('practice.json を読めませんでした: ' + e2.message); }
+  var last = cache.get('pracLast');
+  if (last) { try { return JSON.parse(last); } catch (e3) {} }
+  return null;
+}
+function practiceById_(list, id) { return (list || []).filter(function(x) { return x.id === id; })[0] || null; }
+function practiceNum_(v, def, max) { v = Math.floor(Number(v)); return v > 0 ? Math.min(v, max) : def; }
+function practiceText_(v) { return Array.isArray(v) ? v.join('\n') : String(v || ''); }
+// 使う AI の種類（practice.json の models の talk・review）。gemini- で始まる名前だけ
+// models には、考える量（talkLevel・reviewLevel）・長さ（…Tokens）・ばらつき（…Temp）・答えの形（…Schema）も書ける（なければ下の決まりのまま）
+function practiceModels_(list) { return (list || []).filter(function(m) { return /^gemini-[a-z0-9.\-]{1,60}$/.test(String(m)); }).slice(0, 5); }
+// {own}・{now} などを、お店ごとの言葉に置きかえる
+function practiceFill_(text, vars) { return String(text || '').replace(/\{(\w+)\}/g, function(m, k) { return vars[k] === undefined ? m : String(vars[k]); }); }
+// 会話の1行。改行は空白にする（「お客さん：」の行を作れないように）
+function practiceLine_(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); }
+// 数え方：1日の上限をこえていれば、その案内を返す
+function practiceOver_(who, all, one) {
+  var cache = CacheService.getScriptCache(), day = todayYmd_(), ka = 'pracAll:' + day, ko = 'pracOne:' + day + ':' + who;
+  var a = Number(cache.get(ka) || 0), o = Number(cache.get(ko) || 0);
+  if (a >= all) return 'きょうの練習は、みんなの分の上限まで使いました。あしたまた使えます';
+  if (o >= one) return 'きょうの練習は、ここまでです。あしたまた使えます';
+  try { cache.put(ka, String(a + 1), 21600); cache.put(ko, String(o + 1), 21600); } catch (e) {}
+  return '';
+}
+
+function practice_(p) {
+  var who = String(p.who || '').trim();
+  if (!who || !roster_().people.some(function(x) { return x.name === who && !x.hidden; })) return { ok: false, noName: true, error: 'ポータルのトップで、名前を選び直してください' };
+  if (!webhook_('GEMINI_API_KEY')) return { ok: false, error: 'AI の鍵（GEMINI_API_KEY）がまだ登録されていません' };
+  var d = practiceData_(String(p.v || ''));
+  if (!d) return { ok: false, error: '場面を読み込めませんでした。少しおいて、もう一度お試しください' };
+  var scene = practiceById_(d.scenes, p.scene), person = scene && practiceById_(scene.people, p.person), shop = d.shops.hasOwnProperty(p.shop) ? d.shops[p.shop] : null;
+  if (!person || !shop) return { ok: false, old: true, error: '場面が新しくなりました。場面を選び直してください' };
+  var vars = {}, by = person.by && person.by[p.shop] || {};
+  Object.keys(shop).forEach(function(k) { vars[k] = shop[k]; });
+  Object.keys(by).forEach(function(k) { vars[k] = by[k]; });
+  var fill = function(t) { return practiceFill_(practiceText_(t), vars); };
+  var facts = (person.facts || []).map(function(f) { return { k: fill(f.k), v: fill(f.v), keys: (f.keys || []).map(fill).filter(Boolean) }; });
+  var turns = practiceNum_(scene.turns || d.turns, PRACTICE_TURNS, PRACTICE_TURNS_MAX);
+  // 会話（スタッフ：me／お客さん）。told は、お客さんがその返事で話した番号
+  var told = [], mood = practiceNum_(person.mood, 3, 5);
+  var log = (Array.isArray(p.log) ? p.log : []).slice(-(turns * 2 + 2)).map(function(x) {
+    x = x || {};
+    if (!x.me) {
+      (Array.isArray(x.told) ? x.told : []).forEach(function(n) { n = Number(n); if (n >= 1 && n <= facts.length && told.indexOf(n) < 0) told.push(n); });
+      if (Number(x.mood) >= 1 && Number(x.mood) <= 5) mood = Math.floor(Number(x.mood));
+    }
+    return { me: !!x.me, t: practiceLine_(x.t, PRACTICE_CHARS) };
+  }).filter(function(x) { return x.t; });
+  var said = log.filter(function(x) { return x.me; }).length, review = p.mode === 'review';
+  if (!said || (!review && !log[log.length - 1].me)) return { ok: false, error: 'あなたの言葉を入れてください' };
+  if (review && said < 2) return { ok: false, tooShort: true, error: 'もう少しやりとりしてから、ふりかえりを見てください' };
+  if (!review && said > turns) return { ok: false, error: 'やりとりの回数がおわりました。ふりかえりを見てください' };
+
+  // 同じ会話をもう一度送ってきたら（電波が切れて送り直したとき）、前と同じ答えを返す
+  var cache = CacheService.getScriptCache();
+  var ck = 'pracR:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    JSON.stringify([d.v, review, p.scene, p.person, p.shop, p.end || '', log, told]), Utilities.Charset.UTF_8)).slice(0, 40);
+  var hit = cache.get(ck);
+  if (hit) { try { return JSON.parse(hit); } catch (e0) {} }
+  var limit = d.limit || {}, over = practiceOver_(who, practiceNum_(limit.all, PRACTICE_ALL, PRACTICE_ALL_MAX), practiceNum_(limit.one, PRACTICE_ONE, PRACTICE_ONE_MAX));
+  if (over) return { ok: false, over: true, error: over };
+
+  var talk = log.map(function(x) { return (x.me ? 'スタッフ：' : 'お客さん：') + x.t; }).join('\n');
+  var out = review
+    ? practiceReview_(d, scene, person, facts, told, fill, log, talk, String(p.end || ''))
+    : practiceTalk_(d, person, facts, told, fill, talk, mood, turns - said, said);
+  if (!out) return { ok: false, busy: true, tried: geminiTried_, error: 'AI がこみ合っています。少しおいて、もう一度お試しください' };
+  out.model = String(geminiTried_[geminiTried_.length - 1] || '').split(':')[0];
+  try { cache.put(ck, JSON.stringify(out), 600); } catch (e1) {}
+  return out;
+}
+
+// お客さんの次の返事
+function practiceTalk_(d, person, facts, told, fill, talk, mood, left, said) {
+  var lines = [fill(d.rules.talk), '',
+    '【場所】' + fill('{shop}'), '【お客さん】' + fill(person.who), '【いまの用件】' + fill(person.why), '【話し方】' + fill(person.tone),
+    '【聞かれたら話すこと】'].concat(facts.map(function(f, i) { return (i + 1) + '. ' + f.k + '：' + f.v; }),
+    ['【気持ちが上がること】' + fill(person.up), '【気持ちが下がること】' + fill(person.down)],
+    person.note ? ['【このお客さんの決まり】' + fill(person.note)] : [],
+    ['', '【ここまでの会話】', talk, '', '【いまの気持ち】' + mood, '【もう話した番号】' + (told.length ? told.join('、') : 'なし'),
+      left > 0 ? '【のこりのやりとり】あと' + left + '回' : '【のこりのやりとり】これが最後の返事。会話が終わる言葉にして、end は buy・next・leave のどれかにする']);
+  var m = d.models || {};
+  var obj = gemini_(lines.join('\n'), m.talkSchema || PRACTICE_TALK_SCHEMA, practiceNum_(m.talkTokens, 400, 4000), null, m.talkTemp, { models: practiceModels_(m.talk), level: m.talkLevel || 'minimal', need: 'say', plain: m.talkTemp == null });
+  if (!obj) return null;
+  var say = cleanText_(String(obj.say).replace(/^\s*(お客さん|お客様|客)\s*[：:]\s*/, ''), 140);
+  if (!say) return null;
+  var now = Math.max(1, mood - 2, Math.min(5, mood + 1, Math.round(Number(obj.mood)) || mood));   // 気持ちは1回で大きく動かさない（上は1つ・下は2つまで）
+  var fresh = (Array.isArray(obj.told) ? obj.told : []).map(Number).filter(function(n, i, a) { return n >= 1 && n <= facts.length && told.indexOf(n) < 0 && a.indexOf(n) === i; });
+  // 番号を付け忘れたとき：話した言葉に、その話の合図（practice.json の keys）があれば「話した」にする
+  facts.forEach(function(f, i) { if (told.indexOf(i + 1) < 0 && fresh.indexOf(i + 1) < 0 && f.keys.some(function(k) { return say.indexOf(k) >= 0; })) fresh.push(i + 1); });
+  var end = PRACTICE_ENDS.indexOf(obj.end) >= 0 ? obj.end : 'talk';
+  if ((end === 'buy' && (now < 4 || said < 3)) || said < 2) end = 'talk';   // かんたんには決まらない。1回目では終わらない（引くところまで練習できるように）
+  if (end === 'talk' && left <= 0) end = 'time';
+  return { ok: true, say: say, mood: now, told: fresh, end: end };
+}
+
+// ふりかえり。スタッフの言葉の引用は、本当に言ったものだけ残す。知識にも会話にもない金額は「〇〇円」にする
+var PRACTICE_END_TEXT = { buy: '申しこみが決まった', next: 'また会う約束ができた', leave: 'お客さんは帰った', time: 'やりとりの回数がおわった', stop: 'スタッフが途中で終わりにした' };
+function practiceReview_(d, scene, person, facts, told, fill, log, talk, end) {
+  var know = fill(d.know);
+  var lines = [fill(d.rules.review), '', '【現場の知識】', know, '', '【場面】' + fill(scene.title) + '（' + fill(scene.sub) + '）', '【めあて】' + fill(scene.goal),
+    '【見るところ】'].concat((scene.look || []).map(function(x) { return '- ' + fill(x); }),
+    person.review ? ['【このお客さんで見ること】' + fill(person.review)] : [],
+    ['【お客さんが話したこと】'], facts.filter(function(f, i) { return told.indexOf(i + 1) >= 0; }).map(function(f) { return '- ' + f.k + '：' + f.v; }),
+    person.quiet ? [] : ['【スタッフが聞けなかったこと】'].concat(facts.filter(function(f, i) { return told.indexOf(i + 1) < 0; }).map(function(f) { return '- ' + f.k + '：' + f.v; })),
+    ['', '【会話】', talk, '【おわり方】' + (PRACTICE_END_TEXT[end] || PRACTICE_END_TEXT.stop)]);
+  var m = d.models || {};
+  var obj = gemini_(lines.join('\n'), m.reviewSchema || PRACTICE_REVIEW_SCHEMA, practiceNum_(m.reviewTokens, 2000, 8000), null, m.reviewTemp, { models: practiceModels_(m.review), level: m.reviewLevel || 'low', need: 'fix', plain: m.reviewTemp == null });
+  if (!obj) return null;
+  var mine = log.filter(function(x) { return x.me; }).map(function(x) { return quoteKey_(x.t); }).join('|');
+  var quote = function(q) { q = unwrapQuotes_(cleanText_(q, 60)); var k = quoteKey_(q); return k.length >= 2 && mine.indexOf(k) >= 0 ? q : ''; };
+  var base = practiceMoneyKey_(know + talk + facts.map(function(f) { return f.v; }).join(' '));
+  var text = function(t, n) { t = unwrapQuotes_(cleanText_(t, 300)); return practiceMoney_(t.length > n ? cutAtSentence_(t, n) : t, base); };
+  var fix = obj.fix || {};
+  var out = { ok: true,
+    good: (Array.isArray(obj.good) ? obj.good : []).slice(0, 2).map(function(g) { return { quote: quote(g && g.quote), why: text(g && g.why, 80) }; }).filter(function(g) { return g.why; }),
+    fix: { quote: quote(fix.quote), why: text(fix.why, 110), say: text(fix.say, 110) },
+    next: text(obj.next, 70) };
+  return out.good.length || out.fix.why ? out : null;
+}
+// 金額の見くらべ：全角の数字と「,」をそろえる
+function practiceMoneyKey_(t) { return String(t || '').replace(/[０-９]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[,，]/g, ''); }
+function practiceMoney_(t, base) {
+  return String(t || '').replace(/[0-9０-９][0-9０-９,，.]*\s*(?:万|千)?\s*円/g, function(m) {
+    return base.indexOf(practiceMoneyKey_(m).replace(/\s/g, '')) >= 0 ? m : '〇〇円';
+  });
+}
+
+/**
+ * GASのエディタから実行して、お客さん役の返事を試す（どこにも残さない）。実行ログに、使えた AI の種類が出る。
+ */
+function testPractice() {
+  var d = practiceData_();
+  if (!d) { Logger.log('practice.json を読めませんでした'); return; }
+  var s = d.scenes[0], c = s.people[0], who = roster_().people.filter(function(x) { return !x.hidden; })[0].name;
+  var r = practice_({ who: who, mode: 'talk', scene: s.id, person: c.id, shop: Object.keys(d.shops)[0], log: [{ t: c.open }, { me: 1, t: 'お待たせしました。電池が持たないと不便ですよね。いまのスマホは何年くらいお使いですか？（' + new Date().getTime() % 1000 + '）' }] });
+  Logger.log(JSON.stringify(r));
+}
+
 function doGet(e) {
   var q = (e && e.parameter) || {};
   try {
@@ -1449,14 +1635,14 @@ function doGet(e) {
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   }
-  return json_({ ok: true, status: 'ready', version: CODE_VERSION, dedupe: true, gain: true, teamPass: true, cheer: true, remind: true, yearReview: true, logError: true, roster: true, contacts: true, master: true, coach: true, hotels: true, hotelRead: true });
+  return json_({ ok: true, status: 'ready', version: CODE_VERSION, dedupe: true, gain: true, teamPass: true, cheer: true, remind: true, yearReview: true, logError: true, roster: true, contacts: true, master: true, coach: true, hotels: true, hotelRead: true, practice: true });
 }
 
 function doPost(e) {
-  // ロックのいらないもの（不具合の記録・締めの声かけ・不具合の一覧・課題の読み出し）は、日報の送信を待たせないよう先に返す
+  // ロックのいらないもの（不具合の記録・締めの声かけ・不具合の一覧・課題の読み出し・接客の練習）は、日報の送信を待たせないよう先に返す
   var p0 = null;
   try { p0 = JSON.parse(e.postData.contents); } catch (ignore) {}
-  var free = { logError: logError_, remind: remind_, errors: errors_, coach: coach_, coachSum: coachSum_, hotelRead: hotelRead_ };
+  var free = { logError: logError_, remind: remind_, errors: errors_, coach: coach_, coachSum: coachSum_, hotelRead: hotelRead_, practice: practice_ };
   if (p0 && free.hasOwnProperty(p0.action)) {
     try { return json_(free[p0.action](p0)); }
     catch (err) { return json_({ ok: false, error: String(err) }); }

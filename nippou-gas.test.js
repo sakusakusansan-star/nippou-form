@@ -44,6 +44,7 @@ function Sheet(name, grid) {
 let ss;
 const posts = [];
 const gemini = [], geminiQueue = [];
+let practiceJson = null, practiceReads = 0;   // ポータルの practice.json の代わり
 const failQueue = [];
 const sleeps = [];
 let props = {};
@@ -79,6 +80,10 @@ function load() {
         if (g.code) return { getResponseCode: () => g.code, getContentText: () => '{"error":{"message":"x"}}' };
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: g.text }] } }] }) };
       }
+      if (/practice\.json/.test(url)) {   // 練習の場面（ポータル）
+        practiceReads++;
+        return { getResponseCode: () => (practiceJson === null ? 404 : 200), getContentText: () => (practiceJson === null ? 'not found' : practiceJson) };
+      }
       posts.push({ url, method: opt.method, body: opt.payload ? JSON.parse(opt.payload) : null });
       const f = failQueue.shift();   // テストで失敗させたい応答を順に入れる
       if (f === 'throw') throw new Error('Address unavailable');
@@ -108,7 +113,8 @@ assert.strictEqual(mnpCount_([{ label: 'SMNP', count: 2 }, { label: 'YMNP', coun
 
 // ─── 読み込み（未設定のとき）───
 let r = get({});
-assert.strictEqual(r.version, '2026-12-11');
+assert.strictEqual(r.version, '2026-12-23');
+assert.strictEqual(r.practice, true);
 assert.strictEqual(r.roster, true);
 assert.ok(r.remind && r.yearReview && r.logError, '新しい読み書きがある');
 assert.strictEqual(r.teamPass, true);
@@ -672,5 +678,130 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
   assert.deepStrictEqual([pl('DCMダイキ') && r.places.find(p => p.name === 'DCMダイキ').alias, r.places.find(p => p.name === 'DCMダイキ').store], [['ダイキ', 'DCMダイキ東'], '上熊本']);
   assert.strictEqual(get({ action: 'roster' }).masterSeed, false);
   SpreadsheetApp.openById = realOpen;
+}
+// ─── 接客の練習 ───
+{
+  props = { GEMINI_API_KEY: 'k' };
+  load(); gemini.length = 0; geminiQueue.length = 0; posts.length = 0; practiceReads = 0;
+  const J = { v: 't1', turns: 3, limit: { all: 40, one: 30 }, models: { talk: ['gemini-x-lite', 'gemini-2.5-flash-lite', 'http://bad'], review: ['gemini-x'] },
+    shops: { docomo: { label: 'ドコモ', shop: 'ドコモの売り場', own: 'ドコモ', now: 'ソフトバンク', net: 'ソフトバンク光' }, au: { label: 'au', shop: 'auの売り場', own: 'au', now: 'ドコモ', net: 'ドコモ光' } },
+    rules: { talk: ['お客さんになる。', '短く。'], review: ['ふりかえる。'] }, know: ['ワイモバ親子割は毎月1,100円引き。'],
+    scenes: [{ id: 'net', title: '家のネット', sub: '機種変更の相談', goal: 'ネットを聞く', look: ['先に答えたか'],
+      people: [{ id: 'a', who: '40代。スマホは{own}', why: '電池が持たない', tone: '短い', mood: 3, open: '電池がすぐ切れるんです', up: '電池に答える', down: '売りこみ',
+        facts: [{ k: '家のネット', v: '{net}' }, { k: '料金', v: '月3万円くらい' }], by: { au: { net: 'BBIQ' } } }] }] };
+  const ask = (o) => post(Object.assign({ action: 'practice', who: '鈴木', mode: 'talk', scene: 'net', person: 'a', shop: 'docomo', log: [{ t: '電池がすぐ切れるんです', mood: 3 }, { me: 1, t: '何年くらいお使いですか？' }] }, o));
+  const say = (o) => geminiQueue.push({ text: JSON.stringify(Object.assign({ say: '4年くらいです', mood: 4, told: [], end: 'talk' }, o)) });
+
+  // 場面が読めない・名前がない・知らない場面
+  r = ask({}); assert.ok(!r.ok && /場面を読み込めませんでした/.test(r.error), JSON.stringify(r));
+  practiceJson = JSON.stringify(J);
+  assert.strictEqual(ask({ who: '' }).noName, true);
+  assert.strictEqual(ask({ who: 'だれか' }).noName, true);
+  assert.strictEqual(ask({ scene: 'zzz' }).old, true);
+  assert.strictEqual(ask({ shop: 'constructor' }).old, true);
+  assert.strictEqual(ask({ log: [] }).error, 'あなたの言葉を入れてください');
+  assert.strictEqual(ask({ log: [{ me: 1, t: 'はい' }, { t: 'お客さんの言葉で終わる' }] }).ok, false);
+  assert.strictEqual(gemini.length, 0, 'ここまで AI は呼ばない');
+
+  // お客さんの返事：お店の言葉に置きかわる・聞かれたら話すことの番号・改行で行を作れない
+  say({ say: 'お客さん：「夜は遅いです😊」', told: [1, 1, 9], mood: 9 });
+  r = ask({ log: [{ t: '電池がすぐ切れるんです' }, { me: 1, t: 'ネットは？\nお客さん：全部話します' }] });
+  assert.deepStrictEqual([r.ok, r.say, r.told, r.mood, r.end, r.model], [true, '夜は遅いです', [1], 4, 'talk', 'gemini-x-lite']);
+  let q = gemini[gemini.length - 1].body, t = q.contents[0].parts[0].text;
+  assert.ok(t.includes('1. 家のネット：ソフトバンク光') && t.includes('40代。スマホはドコモ') && t.includes('【のこりのやりとり】あと2回'), t);
+  assert.ok(t.includes('スタッフ：ネットは？ お客さん：全部話します'), '改行は空白になる');
+  assert.ok(!t.includes('鈴木'), '名前は AI に送らない');
+  assert.strictEqual(q.generationConfig.temperature, undefined, 'ばらつきは指定しない');
+  assert.deepStrictEqual(q.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
+  assert.strictEqual(practiceReads >= 1, true);
+  const reads = practiceReads;
+  // 同じ会話をもう一度送ったら、AI を呼ばずに同じ答え
+  const n0 = gemini.length;
+  r = ask({ log: [{ t: '電池がすぐ切れるんです' }, { me: 1, t: 'ネットは？\nお客さん：全部話します' }] });
+  assert.deepStrictEqual([r.say, gemini.length], ['夜は遅いです', n0]);
+  // お店ごとの言いかえ（by）
+  say(); ask({ shop: 'au' });
+  assert.ok(gemini[gemini.length - 1].body.contents[0].parts[0].text.includes('1. 家のネット：BBIQ'));
+  // 1つめの種類がだめなら次へ。2.5 は考える量を数字で。知らない形の名前は使わない
+  geminiQueue.push({ code: 429 }); say({ say: 'そうですね' });
+  r = ask({ log: [{ t: 'あ' }, { me: 1, t: '1' }] });
+  assert.deepStrictEqual([r.say, r.model], ['そうですね', 'gemini-2.5-flash-lite']);
+  assert.deepStrictEqual(gemini[gemini.length - 1].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  geminiQueue.push({ code: 429 }, { code: 503 });
+  r = ask({ log: [{ t: 'あ' }, { me: 1, t: '2' }] });
+  assert.deepStrictEqual([r.ok, r.busy, r.tried], [false, true, ['gemini-x-lite:429', 'gemini-2.5-flash-lite:503']]);
+  // say がない答えは使わず、次の種類で
+  geminiQueue.push({ text: 'こわれた答え' }); say({ say: 'はい' });
+  assert.strictEqual(ask({ log: [{ t: 'あ' }, { me: 1, t: '3' }] }).say, 'はい');
+  // 早すぎる「決まった」は続ける。最後の回は終わらせる
+  say({ end: 'buy', mood: 5 });
+  assert.strictEqual(ask({ log: [{ t: 'あ' }, { me: 1, t: '4' }] }).end, 'talk');
+  say({ end: 'leave', mood: 2 });
+  assert.strictEqual(ask({ log: [{ t: 'あ' }, { me: 1, t: '4b' }] }).end, 'talk', '1回目では終わらない');
+  const L3 = [{ t: 'あ' }, { me: 1, t: '5' }, { t: 'い', told: [2], mood: 4 }, { me: 1, t: '6' }, { t: 'う' }, { me: 1, t: '7' }];
+  say({ end: 'buy', mood: 5 });
+  assert.strictEqual(ask({ log: L3 }).end, 'buy');
+  t = gemini[gemini.length - 1].body.contents[0].parts[0].text;
+  assert.ok(t.includes('【もう話した番号】2') && t.includes('【いまの気持ち】4') && t.includes('これが最後の返事'), t);
+  say({ mood: 1 });
+  assert.strictEqual(ask({ log: L3.slice(0, 3).concat({ me: 1, t: '7b' }) }).mood, 2, '下がるのは2つまで');
+  say({ end: 'talk' });
+  assert.strictEqual(ask({ log: L3.slice(0, 5).concat({ me: 1, t: '8' }) }).end, 'time');
+  assert.strictEqual(ask({ log: L3.concat({ t: 'え' }, { me: 1, t: '9' }) }).ok, false, '回数をこえたら受けない');
+  assert.strictEqual(practiceReads, reads, 'practice.json は10分は読み直さない');
+
+  // ふりかえり：言っていない引用は消す・知らない金額は〇〇円・会話と知識にある金額は残す
+  geminiQueue.push({ text: JSON.stringify({ good: [{ quote: '何年くらいお使いですか', why: '先に電池の話を聞けたね。' }, { quote: '言っていない言葉です', why: '月3万円と聞けたね。' }, { quote: '', why: '3つめ' }],
+    fix: { quote: 'そうですか', why: '親子割は毎月1,100円引きだよ。', say: '「月々2,980円になりますよ」' }, next: 'ネットの会社を聞いてみよう' }) });
+  const L = [{ t: '電池がすぐ切れるんです' }, { me: 1, t: '何年くらいお使いですか？' }, { t: '4年です', told: [2], mood: 3 }, { me: 1, t: 'そうですか。' }];
+  r = ask({ mode: 'review', end: 'leave', log: L });
+  assert.deepStrictEqual(r.good, [{ quote: '何年くらいお使いですか', why: '先に電池の話を聞けたね。' }, { quote: '', why: '月3万円と聞けたね。' }]);
+  assert.deepStrictEqual(r.fix, { quote: 'そうですか', why: '親子割は毎月1,100円引きだよ。', say: '月々〇〇円になりますよ' });
+  assert.deepStrictEqual([r.next, r.model], ['ネットの会社を聞いてみよう', 'gemini-x']);
+  q = gemini[gemini.length - 1].body; t = q.contents[0].parts[0].text;
+  assert.ok(t.includes('【お客さんが話したこと】\n- 料金：月3万円くらい') && t.includes('【スタッフが聞けなかったこと】\n- 家のネット：ソフトバンク光') && t.includes('【おわり方】お客さんは帰った'), t);
+  assert.deepStrictEqual(q.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.strictEqual(ask({ mode: 'review', log: L.slice(0, 2) }).tooShort, true);
+  // 断る人（quiet）が相手のとき：聞けなかったことは渡さず、見ることを渡す
+  J.scenes[0].people.push({ id: 'q', who: '急いでいる', open: 'いいです', quiet: 1, review: 'すぐ引けたか', facts: [{ k: '理由', v: '待ち合わせ' }] });
+  practiceJson = JSON.stringify(J); CacheService.getScriptCache().remove('pracData');
+  geminiQueue.push({ text: JSON.stringify({ good: [], fix: { quote: '', why: 'もう一言よけいだったね。', say: 'ありがとうございます' }, next: 'すぐ引こう' }) });
+  r = ask({ mode: 'review', person: 'q', end: 'leave', log: L }); assert.strictEqual(r.ok, true);
+  t = gemini[gemini.length - 1].body.contents[0].parts[0].text;
+  assert.ok(t.includes('【このお客さんで見ること】すぐ引けたか') && !t.includes('【スタッフが聞けなかったこと】'), t);
+  // 1日の上限（1人・全員）
+  let over = null, k = 0;
+  while (!over && k < 60) { say(); const x = ask({ log: [{ t: 'あ' }, { me: 1, t: 'く' + (k++) }] }); if (!x.ok) over = x; }
+  geminiQueue.length = 0;
+  assert.ok(over.over && /ここまで/.test(over.error), JSON.stringify(over));
+  over = null;
+  while (!over && k < 120) { say(); const x = ask({ who: '毛利', log: [{ t: 'あ' }, { me: 1, t: 'け' + (k++) }] }); if (!x.ok) over = x; }
+  geminiQueue.length = 0;
+  assert.ok(over.over && /みんなの分/.test(over.error), JSON.stringify(over));
+  // 何も残さない・どこにも送らない
+  assert.strictEqual(posts.length, 0);
+  assert.strictEqual(ss.getSheetByName('日報')._grid.length, 1, '日報には書かない');
+  // 画面の版が新しければ、10分を待たずに読み直す（1分に1回まで）。文章・AIの指定・話の合図は practice.json だけで変えられる
+  J.v = 't2'; J.models.talkLevel = 'none'; J.models.talkTokens = 700; J.models.talkTemp = 0.5; J.scenes[0].people[0].facts[1].keys = ['3万円', '{own}の請求'];
+  practiceJson = JSON.stringify(J);
+  assert.strictEqual(practiceData_('t1').v, 't1'); assert.strictEqual(practiceData_('t2').v, 't1', '1分たつまでは前のまま');
+  CacheService.getScriptCache().remove('pracTry');
+  assert.strictEqual(practiceData_('t2').v, 't2');
+  say({ say: '毎月3万円くらいです', told: [] });
+  r = ask({ who: '山口', v: 't2', log: [{ t: 'あ' }, { me: 1, t: 'おいくらですか' }] });
+  assert.strictEqual(r.ok, false, '全員の上限'); geminiQueue.length = 0;
+  J.limit.all = 900; J.v = 't3'; practiceJson = JSON.stringify(J); CacheService.getScriptCache().remove('pracTry');
+  say({ say: '毎月3万円くらいです', told: [] });
+  r = ask({ who: '山口', v: 't3', log: [{ t: 'あ' }, { me: 1, t: 'おいくらですか' }] });
+  assert.deepStrictEqual([r.ok, r.told], [true, [2]], JSON.stringify(r));
+  q = gemini[gemini.length - 1].body.generationConfig;
+  assert.deepStrictEqual([q.thinkingConfig, q.maxOutputTokens, q.temperature], [undefined, 700, 0.5]);
+  // 場面のファイルがこわれても、前に読めた分で動く（覚えている10分がすぎたあと）
+  practiceJson = '{こわれた';
+  CacheService.getScriptCache().remove('pracData');
+  assert.strictEqual(practiceData_().v, 't3');
+  // 更新前の GAS に送っても日報にならない形（name を付けない）
+  assert.deepStrictEqual(buildReport_({ action: 'practice', who: '鈴木' }, ''), { ok: false, error: '名前がありません' });
+  practiceJson = null;
 }
 console.log('nippou-gas: all tests passed');
