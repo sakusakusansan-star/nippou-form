@@ -752,23 +752,24 @@ assert.strictEqual(r.locked, true, '10回まちがえたら正しくてもしば
 
   // ふりかえり：言っていない引用は消す・知らない金額は〇〇円・会話と知識にある金額は残す
   geminiQueue.push({ text: JSON.stringify({ good: [{ quote: '何年くらいお使いですか', why: '先に電池の話を聞けたね。' }, { quote: '言っていない言葉です', why: '月3万円と聞けたね。' }, { quote: '', why: '3つめ' }],
-    fix: { quote: 'そうですか', why: '親子割は毎月1,100円引きだよ。', say: '「月々2,980円になりますよ」' }, next: 'ネットの会社を聞いてみよう' }) });
+    fix: { quote: 'そうですか', why: '親子割は毎月1,100円引きだよ。', say: '「月々2,980円になりますよ」' }, next: 'ネットの会社を聞いてみよう', checks: [1, 1, 5, 0] }) });
   const L = [{ t: '電池がすぐ切れるんです' }, { me: 1, t: '何年くらいお使いですか？' }, { t: '4年です', told: [2], mood: 3 }, { me: 1, t: 'そうですか。' }];
   r = ask({ mode: 'review', end: 'leave', log: L });
   assert.deepStrictEqual(r.good, [{ quote: '何年くらいお使いですか', why: '先に電池の話を聞けたね。' }, { quote: '', why: '月3万円と聞けたね。' }]);
   assert.deepStrictEqual(r.fix, { quote: 'そうですか', why: '親子割は毎月1,100円引きだよ。', say: '月々〇〇円になりますよ' });
-  assert.deepStrictEqual([r.next, r.model], ['ネットの会社を聞いてみよう', 'gemini-x']);
+  assert.deepStrictEqual([r.next, r.model, r.checks], ['ネットの会社を聞いてみよう', 'gemini-x', [1]]);
   q = gemini[gemini.length - 1].body; t = q.contents[0].parts[0].text;
+  assert.ok(t.includes('【見るところ】\n1. 先に答えたか'), t);
   assert.ok(t.includes('【お客さんが話したこと】\n- 料金：月3万円くらい') && t.includes('【スタッフが聞けなかったこと】\n- 家のネット：ソフトバンク光') && t.includes('【おわり方】お客さんは帰った'), t);
   assert.deepStrictEqual(q.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
   assert.strictEqual(ask({ mode: 'review', log: L.slice(0, 2) }).tooShort, true);
   // 断る人（quiet）が相手のとき：聞けなかったことは渡さず、見ることを渡す
-  J.scenes[0].people.push({ id: 'q', who: '急いでいる', open: 'いいです', quiet: 1, review: 'すぐ引けたか', facts: [{ k: '理由', v: '待ち合わせ' }] });
+  J.scenes[0].people.push({ id: 'q', who: '急いでいる', open: 'いいです', quiet: 1, review: 'すぐ引けたか', look: ['短く言ったか', '引いたか'], facts: [{ k: '理由', v: '待ち合わせ' }] });
   practiceJson = JSON.stringify(J); CacheService.getScriptCache().remove('pracData');
-  geminiQueue.push({ text: JSON.stringify({ good: [], fix: { quote: '', why: 'もう一言よけいだったね。', say: 'ありがとうございます' }, next: 'すぐ引こう' }) });
-  r = ask({ mode: 'review', person: 'q', end: 'leave', log: L }); assert.strictEqual(r.ok, true);
+  geminiQueue.push({ text: JSON.stringify({ good: [], fix: { quote: '', why: 'もう一言よけいだったね。', say: 'ありがとうございます' }, next: 'すぐ引こう', checks: [2, 3] }) });
+  r = ask({ mode: 'review', person: 'q', end: 'leave', log: L }); assert.deepStrictEqual([r.ok, r.checks], [true, [2]]);
   t = gemini[gemini.length - 1].body.contents[0].parts[0].text;
-  assert.ok(t.includes('【このお客さんで見ること】すぐ引けたか') && !t.includes('【スタッフが聞けなかったこと】'), t);
+  assert.ok(t.includes('【このお客さんで見ること】すぐ引けたか') && t.includes('2. 引いたか') && !t.includes('【スタッフが聞けなかったこと】'), t);
   // 1日の上限（1人・全員）
   let over = null, k = 0;
   while (!over && k < 60) { say(); const x = ask({ log: [{ t: 'あ' }, { me: 1, t: 'く' + (k++) }] }); if (!x.ok) over = x; }

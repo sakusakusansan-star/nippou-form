@@ -1450,7 +1450,7 @@ function coachSum_(p) {
 // practice.json を直して公開すれば、この GAS を貼り替えなくても10分ほどで変わる。
 //   mode 'talk'   … お客さんの次の返事。say（言葉）・mood（気持ち 1〜5）・told（話した「聞かれたら話すこと」の番号）・
 //                    end（talk 続く／buy 決まった／next また会う約束／leave 帰った／time やりとりの回数がおわった）
-//   mode 'review' … ふりかえり。good（良かったところ 1〜2つ）・fix（直すところ 1つ）・next（次にやること）
+//   mode 'review' … ふりかえり。good（良かったところ 1〜2つ）・fix（直すところ 1つ）・next（次にやること）・checks（【見るところ】のうち、できていた番号）
 // 会話はシートにも Discord にも残さない。名前は名簿にあるか確かめるだけで、AI には送らない。
 // 名前は who で受け取る（name だと、更新前の GAS が日報として記録してしまうため）
 var PRACTICE_URL = 'https://sakusakusansan-star.github.io/sieg-portal/practice.json';
@@ -1464,7 +1464,7 @@ var PRACTICE_TALK_SCHEMA = { type: 'OBJECT', properties: { say: { type: 'STRING'
 var PRACTICE_REVIEW_SCHEMA = { type: 'OBJECT', properties: {
   good: { type: 'ARRAY', items: { type: 'OBJECT', properties: { quote: { type: 'STRING' }, why: { type: 'STRING' } }, required: ['quote', 'why'] } },
   fix: { type: 'OBJECT', properties: { quote: { type: 'STRING' }, why: { type: 'STRING' }, say: { type: 'STRING' } }, required: ['quote', 'why', 'say'] },
-  next: { type: 'STRING' } }, required: ['good', 'fix', 'next'] };
+  next: { type: 'STRING' }, checks: { type: 'ARRAY', items: { type: 'INTEGER' } } }, required: ['good', 'fix', 'next', 'checks'] };
 
 // practice.json を読む（10分は覚えておく。画面の版 want とちがえば、1分に1回まで読み直す）。読めないときは、6時間以内に読めた分を使う
 function practiceData_(want) {
@@ -1581,9 +1581,9 @@ function practiceTalk_(d, person, facts, told, fill, talk, mood, left, said) {
 // ふりかえり。スタッフの言葉の引用は、本当に言ったものだけ残す。知識にも会話にもない金額は「〇〇円」にする
 var PRACTICE_END_TEXT = { buy: '申しこみが決まった', next: 'また会う約束ができた', leave: 'お客さんは帰った', time: 'やりとりの回数がおわった', stop: 'スタッフが途中で終わりにした' };
 function practiceReview_(d, scene, person, facts, told, fill, log, talk, end) {
-  var know = fill(d.know);
+  var know = fill(d.know), look = person.look || scene.look || [];   // 見るところは、お客さんごとに変えられる
   var lines = [fill(d.rules.review), '', '【現場の知識】', know, '', '【場面】' + fill(scene.title) + '（' + fill(scene.sub) + '）', '【めあて】' + fill(scene.goal),
-    '【見るところ】'].concat((scene.look || []).map(function(x) { return '- ' + fill(x); }),
+    '【見るところ】'].concat(look.map(function(x, i) { return (i + 1) + '. ' + fill(x); }),
     person.review ? ['【このお客さんで見ること】' + fill(person.review)] : [],
     ['【お客さんが話したこと】'], facts.filter(function(f, i) { return told.indexOf(i + 1) >= 0; }).map(function(f) { return '- ' + f.k + '：' + f.v; }),
     person.quiet ? [] : ['【スタッフが聞けなかったこと】'].concat(facts.filter(function(f, i) { return told.indexOf(i + 1) < 0; }).map(function(f) { return '- ' + f.k + '：' + f.v; })),
@@ -1599,7 +1599,8 @@ function practiceReview_(d, scene, person, facts, told, fill, log, talk, end) {
   var out = { ok: true,
     good: (Array.isArray(obj.good) ? obj.good : []).slice(0, 2).map(function(g) { return { quote: quote(g && g.quote), why: text(g && g.why, 80) }; }).filter(function(g) { return g.why; }),
     fix: { quote: quote(fix.quote), why: text(fix.why, 110), say: text(fix.say, 110) },
-    next: text(obj.next, 70) };
+    next: text(obj.next, 70),
+    checks: Array.isArray(obj.checks) ? obj.checks.map(Number).filter(function(n, i, a) { return n >= 1 && n <= look.length && a.indexOf(n) === i; }) : null };
   return out.good.length || out.fix.why ? out : null;
 }
 // 金額の見くらべ：全角の数字と「,」をそろえる
